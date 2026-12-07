@@ -118,8 +118,9 @@ if (existsSync(localManifest)) {
   } catch {}
 }
 
-try {
-  execSync('npx tsx skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts --write', { stdio: 'ignore' });
-} catch {}
+// 补封印失败必须让导入失败，否则会留下未封印的归档
+const sealEnv = { ...process.env, AGENT_NOTE_ROOT: targetNotesDir };
+delete sealEnv.AGENT_NOTE_ARCHIVE_BASE_REF;
+execSync(`npx tsx ${resolve(__dirname, '../skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts')} --write`, { stdio: 'inherit', env: sealEnv });
 
 console.log(`✅ 成功将 ${copied} 篇中文 Note 标准化写入到: ${targetNotesDir}`);

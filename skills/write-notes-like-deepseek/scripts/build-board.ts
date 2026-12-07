@@ -98,15 +98,15 @@ function parseNoteContent(raw: string, relPath: string, slugToId: Map<string, st
   if (h1Match) title = h1Match[1].trim();
 
   function extractSection(secNamePattern: string) {
-    const re = new RegExp(`^## (?:${secNamePattern})\\s*\\n+([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm');
+    const re = new RegExp(`^## (?:${secNamePattern})(?:[（(][^\\n]*)?\\s*\\n+([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm');
     const m = re.exec(parseable);
     return m ? m[1].trim() : '';
   }
 
   const problem = extractSection('Problem|问题');
-  const decision = extractSection('Decision|Proposal|决策|提案');
-  const alternatives = extractSection('Alternatives considered|曾考虑的替代方案|曾考虑的备选');
-  const consequences = extractSection('Consequences|后果');
+  const decision = extractSection('Decision|Proposal|决定|决策|提议|方案|提案');
+  const alternatives = extractSection('Alternatives considered|.{0,8}?(?:替代方案|备选(?:方案)?|其他做法)');
+  const consequences = extractSection('Consequences|后果|影响|结果|结果与代价|影响与验证|后果与边界');
 
   const links: string[] = [];
   for (const m of parseable.matchAll(/\]\(([^)]+\.md)\)/g)) {

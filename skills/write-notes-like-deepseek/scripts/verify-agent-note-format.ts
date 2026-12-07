@@ -4,8 +4,9 @@
  * body is a prose rule, not a lexical scan.
  * Run: npx tsx <skill-dir>/scripts/verify-agent-note-format.ts
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { agentNoteRoot, walkAgentNoteTree } from "./agent-note-tree.ts";
 
 const STATUS: Record<string, RegExp> = {
@@ -96,11 +97,11 @@ function isProseLine(src: MaskedSource, i: number): boolean {
   return !/^\s*>/.test(src.lines[i]);
 }
 
-const { notes, errors } = walkAgentNoteTree();
-
-for (const note of notes) {
-  const fail = (msg: string) => { errors.push(`format: ${note.rel} — ${msg}`); };
-  const src = maskSource(readFileSync(resolve(agentNoteRoot, note.rel), "utf8"));
+/** Format errors for one note; also used by archive-agent-note before it moves anything. */
+export function checkNoteFormat(rawText: string, note: { lifecycle: string; date: string }): string[] {
+  const problems: string[] = [];
+  const fail = (msg: string) => { problems.push(msg); };
+  const src = maskSource(rawText);
   const { lines } = src;
   const proseIdx: number[] = [];
   for (let i = 0; i < lines.length; i++) if (isProseLine(src, i)) proseIdx.push(i);
@@ -141,18 +142,27 @@ for (const note of notes) {
   }
 
   const hasSection = bases.some((h: string) => ALTERNATIVES_RE.test(h));
-  const rawText = readFileSync(resolve(agentNoteRoot, note.rel), "utf8");
   const hasGrandfather = rawText.includes(GRANDFATHER);
   if (hasSection && hasGrandfather) fail("carries both ## Alternatives considered and grandfather comment — drop the comment");
   if (!hasSection && !hasGrandfather) {
     fail("missing ## Alternatives considered / ## 备选方案");
   }
   if (hasGrandfather && note.date >= FORMAT_ADOPTED) fail(`grandfather comment only valid before ${FORMAT_ADOPTED}`);
+  return problems;
 }
 
-if (errors.length) {
-  for (const e of errors) console.error(e);
-  process.exit(1);
-}
+// Run the tree-wide check only when executed directly (symlinked installs resolve to the real path).
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const { notes, errors } = walkAgentNoteTree();
+  for (const note of notes) {
+    const rawText = readFileSync(resolve(agentNoteRoot, note.rel), "utf8");
+    for (const msg of checkNoteFormat(rawText, note)) errors.push(`format: ${note.rel} — ${msg}`);
+  }
 
-console.log(`ok: ${notes.length} note(s) verified`);
+  if (errors.length) {
+    for (const e of errors) console.error(e);
+    process.exit(1);
+  }
+
+  console.log(`ok: ${notes.length} note(s) verified`);
+}

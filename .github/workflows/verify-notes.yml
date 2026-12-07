@@ -27,10 +27,15 @@ jobs:
         env:
           # HEAD is a no-op on a clean checkout. Compare against the pre-change
           # commit: PR base, or the previous tip of the pushed branch.
-          # A new-branch push sends before=0000…; git show fails and the script
-          # skips append-only (seal-vs-disk still runs).
+          # A ref that does not resolve to a commit fails the archive check.
           AGENT_NOTE_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          # A new-branch push sends before=0000…: there is no prior commit, so
+          # only seal-vs-disk runs.
+          if [[ "$AGENT_NOTE_ARCHIVE_BASE_REF" =~ ^0+$ ]]; then
+            unset AGENT_NOTE_ARCHIVE_BASE_REF
+            echo "::notice::New branch push: archive seals checked against disk only"
+          fi
           npx tsx skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts
           npx tsx skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts
           npx tsx skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts

@@ -23,7 +23,7 @@
 判断是否过时**不看字数多少，也不看存续时间长短**，严格依据「未来防撞护栏价值」：
 
 ### 1.1 活跃区免检保留红线（即使年代久远也必须保留在 `implemented/`）
-只要符合以下任一特征，绝对不过时，严禁归档：
+只要以下约束仍由这篇笔记独家承载，就保留在 `implemented/`，严禁归档；新笔记完整接管后，才按 §1.2 判断删除或归档：
 - **所有权边界**：明确界定了模块调用权限与架构职责划分（如"UI 层严禁直接直连 DB"）。
 - **否定性保证（Negative Guarantees）**：明确承诺"绝不提供某项能力"或"永不向后兼容某旧协议"。
 - **安全与合规底线**：防止注入、鉴权绕过或数据泄露的刚性约束。
@@ -31,7 +31,7 @@
 
 ### 1.2 归档标准（移入 `archived/`）
 仅对 `implemented/` 中满足以下条件的记录执行归档：
-- **被新架构完全取代但仍有独立杠杆**：后续 Note 已吸收核心逻辑，旧篇还留着否定性保证 / 所有权边界 / 重新引入条件——归档，互链写在新笔记。能删则删，见 `references/when-to-write.md` §4。
+- **被新架构完全取代但仍有独立杠杆**：后续 Note 已接管所有仍生效的约束，旧篇还留着当时的论证或重新引入条件等历史证据——归档，互链写在新笔记。能删则删，见 `references/when-to-write.md` §4。
 - **一次性设计与窄细节**：一次性 UI 边距调整、已废弃平台的狭窄单点适配器、已彻底闭环的简单 bug 修补。
 
 ### 1.3 垃圾清理规则（不进归档树）
@@ -74,7 +74,7 @@ npx tsx .agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts \
   [--superseded-by .agents/notes/implemented/<class>/<新笔记>.md]
 ```
 
-CLI 依次完成：
+CLI 先完成全部预检（源笔记通过 implemented 格式校验、不是 `.zh.md`、目标不存在、manifest 合法、`--superseded-by` 是另一篇活跃笔记），任一不过即退出且不改任何文件。之后在 `.agents/notes/.archive.lock` 排他锁内依次完成：
 
 1. **写头部标记**：`Archived: YYYY-MM-DD` **紧邻** `Status: implemented` 插入（L3/L4 之间不留空行——这是与 DSH 原版对齐的硬契约，封印校验器逐行核对）：
    ```markdown
@@ -86,8 +86,8 @@ CLI 依次完成：
    ## Problem
    ...
    ```
-2. **物理移动**：`implemented/<class>/...` → `archived/<class>/...`（git 场景建议用 `git mv` 保留历史，CLI 用文件移动实现，无 git 同样工作）。
-3. **封印入 `archived/manifest.json`**：记录该文件的 SHA-256。封印后任何对归档内容的篡改都会被 `verify-archived` 报警。
+2. **写入归档并封印**：先写 `archived/<class>/...`，再把 SHA-256 写入 `archived/manifest.json`，最后删除 `implemented/` 源文件。哈希按去 BOM、换行统一为 LF 后的文本计算，Git 的换行转换不会让封印失效，宿主无需配置 `.gitattributes`。封印后任何对归档内容的篡改都会被 `verify-archived` 报警。
+3. **中途失败**：顺序保证最坏情况是「源文件和归档副本并存」或「归档未封印」，`verify-notes` 都会报出来；按 `git status` 删掉多余的一份或重跑即可。锁文件残留时（进程被杀），确认没有归档在跑后删除它。
 4. **入站死链报告**：扫描活跃笔记里指向该笔记的 Markdown 相对链接（精确链接解析，非文本子串），列出需人工修复的清单。
 5. **可选 `--superseded-by`**：校验新笔记存在，并在**新笔记**末尾补一条指向归档路径的相对链接。不改归档篇。
 
@@ -102,7 +102,7 @@ CLI 依次完成：
 
 一旦进入 `archived/`：
 - **永久只读**：严禁编辑、翻译、重排版、更新、移动或删除。
-- **机械强制**：`verify-archived` 校验头部布局、manifest 哈希、以及封印的 append-only（有 git 时与基线 ref 对比，`AGENT_NOTE_ARCHIVE_BASE_REF` 可指定基线，默认 HEAD；无 git 自动降级为哈希自校验并提示）。封印只增不改，已封印条目被改动或删除即报错。
+- **机械强制**：`verify-archived` 校验头部布局、manifest 哈希、以及封印的 append-only（有 git 时与基线 ref 对比，`AGENT_NOTE_ARCHIVE_BASE_REF` 可指定基线，默认 HEAD；显式基线解析不到提交即报错；无 git 或尚无提交时降级为哈希自校验并提示）。封印只增不改，已封印条目被改动或删除即报错。
 - **免除日常扫描**：`verify-agent-note-tree` 和 `verify-agent-note-format` 默认跳过 `archived/` 目录，归档文件的出站链接失效不会阻塞日常构建。
 - **不可作为当前行为依据**：代码冲突或架构评审时，以 `implemented/` 为准，`archived/` 仅作为历史考据参考；取代关系以新笔记互链和入站改写为准。
 
