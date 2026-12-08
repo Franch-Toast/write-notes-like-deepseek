@@ -9,7 +9,7 @@
 AI 每天都能帮你交十几个 PR，但每个新会话都是一张白纸，看不见仓库里已经立过的规矩。DeepSeek 团队用写在仓库里的笔记解决这件事；本项目把这套方法做成 Skill，装上就能按同样的方式维护你的项目。
 
 ```bash
-npx skills add czm15053/write-notes-like-deepseek
+node /path/to/write-notes-like-deepseek/scripts/install-project.mjs --target /path/to/project
 ```
 
 📺 先看效果：[在线演示看板](https://czm15053.github.io/write-notes-like-deepseek-demo/)（内置 1,267 篇来自 DeepSeek Harness 的真实决策笔记，可脱机浏览）
@@ -196,25 +196,47 @@ Status: implemented
 
 ## 本地校验：零依赖，`npx` 直接跑
 
-> 校验脚本通过 Node.js 和 `npx tsx` 运行。以下命令在宿主项目根目录执行，使用项目级安装位置 `.agents/skills/write-notes-like-deepseek/`；若安装在 `.claude/skills/` 或全局目录，请替换为实际 Skill 路径。不要切换到 Skill 目录运行，默认检查的是当前目录下的 `.agents/notes/`。
+> 以下命令在宿主项目根目录运行，默认检查 `.agents/notes/`。若 Skill 安装在其他位置，请替换命令里的 Skill 路径。
+
+### 三项校验脚本
+
+三项硬校验可以分别运行，便于定位哪类笔记约束未通过。以下命令都从宿主项目根目录执行。
+
+1. `verify-agent-note-tree.ts` 检查生命周期和分类目录、文件深度和命名、根目录文件约束，以及活跃笔记之间的相对链接。
+2. `verify-agent-note-format.ts` 检查笔记标题、状态行、正文必需章节和状态与目录的一致性。
+3. `verify-archived-agent-notes.ts` 检查归档格式、SHA-256 封印、manifest 完整性，以及封印相对于 Git 基线的只增不改约束。
+
+需要定位具体失败项时，可逐项运行：
 
 ```bash
-# 1. 目录、类别、文件名、笔记之间的相对链接
 npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts
-
-# 2. 头部与骨架：状态行、必备小节、备选方案必填、implemented 禁用提案标题
 npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts
-
-# 3. 封存区体检：归档笔记的头部布局、封印哈希、只增不改（没有 git 自动降级）
 npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts
+```
 
-# 4. 老方案被取代，一键归档：只插 Archived: 一行 + 封印 + 列出谁还链着它
-#    --superseded-by 在新笔记里补互链，不写进归档篇
-npx tsx .agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts .agents/notes/implemented/<类别>/<文件名>.md \
-  --superseded-by .agents/notes/implemented/<类别>/<新笔记>.md
+日常校验可以用统一入口依次执行以上三项硬校验，并附带一个只报告、不阻断的代码锚点检查。锚点属于可选的源码注释惯例，流程和测试类决定也未必对应某个代码入口，所以扫描结果不要求每篇笔记都补锚点。CI 用 `--skip-anchors` 跳过这项维护提示，只运行三项硬校验：
 
-# 5. 可选体检（只提醒不报错，不进 CI）：代码里若有 // Note: 锚点，是否指着不存在的笔记
+```bash
+# 三项硬校验 + 非阻断的代码锚点报告
+npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-notes.ts
+
+# CI 中运行三项硬校验，不扫描代码锚点
+npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-notes.ts --skip-anchors
+```
+
+`check-note-anchors.ts` 可单独运行。它会报告源码里指向不存在笔记的锚点、缺少笔记路径的锚点，以及没有代码锚点指向的已落地笔记。它是供维护者复核的提示报告，不代替前三项硬校验：
+
+```bash
 npx tsx .agents/skills/write-notes-like-deepseek/scripts/check-note-anchors.ts
+```
+
+### 归档已被取代的笔记
+
+当新决定完全取代一篇已有的 `implemented` 笔记时，使用归档脚本移动旧笔记并写入封印。`--superseded-by` 会在新笔记中补上关联，不会改写已归档的旧笔记：
+
+```bash
+npx tsx .agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts .agents/notes/implemented/<类别>/<旧笔记文件名>.md \
+  --superseded-by .agents/notes/implemented/<类别>/<新笔记文件名>.md
 ```
 
 配进 `package.json`：
@@ -222,30 +244,41 @@ npx tsx .agents/skills/write-notes-like-deepseek/scripts/check-note-anchors.ts
 ```json
 {
   "scripts": {
-    "verify-notes": "npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts && npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts && npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts",
+    "verify-notes": "npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-notes.ts",
     "archive-note": "npx tsx .agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts"
   }
 }
 ```
 
-团队场景可将安装目录里的 `templates/verify-notes.yml`（[查看模板](skills/write-notes-like-deepseek/templates/verify-notes.yml)）复制到宿主仓库的 `.github/workflows/verify-notes.yml`，核对安装路径并提交 Skill 文件后启用。安装 Skill 本身不会自动启用 CI。
+GitHub Actions 可使用 Skill 的工作流模板，项目安装器会默认安装。CI 运行统一入口时加 `--skip-anchors`，只检查目录、格式和归档封印。 [工作流模板](skills/write-notes-like-deepseek/templates/verify-notes.yml)
 
-### 装上 Skill 之后
+### 一键接入 Codex 和 Claude Code
+
+从本仓库的 Git checkout 运行安装器。目标项目需要 Git 工作树、Node.js 20+ 和目录软链接支持。校验命令通过 `npx tsx` 运行。
 
 ```bash
-npx skills add czm15053/write-notes-like-deepseek
+# 先预览，再接入。--target 也接受项目的子目录。
+node /path/to/write-notes-like-deepseek/scripts/install-project.mjs --target . --dry-run
+node /path/to/write-notes-like-deepseek/scripts/install-project.mjs --target .
+
+# 校验当前项目的笔记
+npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-notes.ts
 ```
 
-把以下规则加入项目的 `AGENTS.md` 或 `CLAUDE.md`，AI 就会自动遵守：
+安装器将 Skill 固定为 `.agents/vendor/write-notes-like-deepseek` 下的 Git 子模块。首次安装默认采用安装器 checkout 的 `HEAD`，该提交必须能从上游获取。可通过 `--source <Git URL>` 使用镜像，通过 `--ref <完整 commit SHA>` 指定首次安装的版本。重复运行会复用项目已锁定的版本并补齐缺项。
 
-```markdown
-## 重要改动必须留笔记
+- Codex 和 Claude Code 通过相对链接共用 Skill。安装器会明确提示 `AGENTS.md` 和 `CLAUDE.md` 中哪些内容已配置，哪些接入规则会追加，并保留原文。
+- `.agents/notes/` 下的四个生命周期和六类笔记目录会一次建齐。空目录只存在于本地，干净检出后可再次运行安装器创建它们。
+- 默认创建 `.github/workflows/verify-notes.yml`。工作流会初始化 Skill 子模块，并使用 PR 基线或 push 前的提交检查归档封印。已有同名文件会保留并提示。使用 `--no-github-actions` 可跳过生成。
+- 如果安装路径或未来的笔记文件被 Git 忽略，安装器会输出匹配的规则。调整后重新运行即可。
 
-1. 非平凡改动（改了行为、架构、跨文件契约、流程与工具链、测试策略、落盘/网络/配置格式）前，遵循 .agents/skills/write-notes-like-deepseek/SKILL.md 写或更新笔记；机械性小改（样式、格式化、打标、不改行为的补丁）直接提交。
-2. 写之前先检索 .agents/notes/ 里的同主题旧笔记：有归属就地更新；新想法先放 proposed/，落地随同代码改动转 implemented/；新方案彻底取代旧决策时，同批归档旧篇并标明被谁取代。
-3. 被放弃的方案先写它最强的理由，再解释为什么不用。
-4. 提交前跑 npm run verify-notes，红了先修再交。
+安装器暂存 `.gitmodules` 和子模块记录。用 `git status` 检查生成的规则、链接、校验入口和可选工作流，把它们一起提交。队友可用 `git clone --recurse-submodules`，也可以在普通检出后运行：
+
+```bash
+git submodule update --init -- .agents/vendor/write-notes-like-deepseek
 ```
+
+如果已有项目锁定在早期 Skill 提交，本地继续使用该版本列出的校验命令。更新子模块到包含 `verify-notes.ts` 的提交后，即可使用统一入口。只安装 Skill 文件仍可使用 `npx skills add czm15053/write-notes-like-deepseek`。
 
 **日常使用就一句话**——像平时一样提需求，改动大的时候点名让它先立笔记：
 
@@ -260,11 +293,15 @@ AI 会自动在 `proposed/` 输出结构化提案（背景、备选及各自的�
 
 ## 辅助工具：决策看板
 
-不是必需品，只是个顺手的观察窗：一条命令生成单文件 `board.html`，双击就能看——**被引用最多的那几篇笔记**（就是这套系统里最怕碰的决定）、所有被否决方案的避坑清单、按月份的演进时间线。日常开发中它直读本地笔记目录，改了笔记切回浏览器就自动刷新；也可以打包成单文件发到网上（[在线演示](https://czm15053.github.io/write-notes-like-deepseek-demo/)就是这么来的）。
+从项目内运行 `build-board.ts`，打开终端显示的本机地址即可查看当前仓库的 `.agents/notes/`。浏览器每四秒检查一次更新，切回窗口时也会刷新。也可以生成轻量 `board.html`，打开后手动授权一个笔记目录，或打包包含数据的单文件用于离线演示。 [在线演示](https://czm15053.github.io/write-notes-like-deepseek-demo/)
 
 ```bash
-npx tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts --init board.html "项目决策看板"     # 本地直读，热更新
-npx tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts --bundle .agents/notes demo.html "项目决策看板"  # 打包分发
+BOARD=.agents/skills/write-notes-like-deepseek/scripts/build-board.ts
+npx tsx "$BOARD"                                # 当前仓库，自动刷新
+npx tsx "$BOARD" --project /path/to/other-repo   # 另一个仓库
+npx tsx "$BOARD" --notes /path/to/notes          # 指定笔记目录
+npx tsx "$BOARD" --init board.html "项目决策看板"
+npx tsx "$BOARD" --bundle .agents/notes demo.html "项目决策看板"
 ```
 
 真实界面（来自内嵌 DeepSeek Harness 1,267 篇真实笔记的[在线演示](https://czm15053.github.io/write-notes-like-deepseek-demo/)）：
@@ -318,6 +355,8 @@ npx tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts --bundle
 
 原安装命令 `npx skills add czm15053/write-notes-like-deepseek` 保持不变，无需指定 `--skill`。安装器负责发现子目录中的 Skill 并放入所选 Agent 的安装位置。
 
-维护本仓库时，在仓库根目录执行 `npm run verify-notes`、`npm run init-board` 或 `npm run bundle-board`；`board.html` 和 `demo.html` 均为生成产物。下游项目需自行配置上文的 npm scripts。
+维护本仓库时，在仓库根目录执行 `npm run verify-notes`、`npm run build-board`、`npm run init-board` 或 `npm run bundle-board`。`board.html` 和 `demo.html` 均为生成产物。
 
 运行 `npm run test-skill-install` 可在临时宿主项目中验证安装边界、Codex / Claude Code 安装路径、笔记校验、归档和看板生成。该检查使用固定版本 `skills@1.7.1`，覆盖默认链接和 `--copy` 两种安装方式，且不指定 `--skill`；需要联网获取 CLI 与 tsx，CI 使用 Node.js 24。
+
+运行 `npm run test-project-install` 可验证项目安装器的预览、已有配置保留、重复接入和干净检出后的子模块初始化。

@@ -1,68 +1,15 @@
 #!/usr/bin/env node
 
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, resolve, relative, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-const templatePath = resolve(__dirname, '../assets/agent-notes-board.html');
-const args = process.argv.slice(2);
-
-if (!existsSync(templatePath)) {
-  console.error(`❌ Template not found at: ${templatePath}`);
-  process.exit(1);
-}
-
-// 检查参数
-const isInitMode = args.includes('--init');
-const isForce = args.includes('--force') || args.includes('-f');
-const isMetadataOnly = args.includes('--metadata-only');
-const cleanArgs = args.filter((a: string) => !a.startsWith('--') && !a.startsWith('-'));
-
-function checkTargetSafety(targetPath: string) {
-  if (existsSync(targetPath) && !isForce) {
-    try {
-      const existing = readFileSync(targetPath, 'utf8');
-      const isBoard = existing.includes('generator" content="agent-notes-board"') || existing.includes('id="brand-project-title"');
-      if (!isBoard) {
-        console.error(`❌ 错误：目标文件已存在 (${targetPath}) 且并非看板生成文件！`);
-        console.error(`💡 为防止意外覆盖已有项目页面（如 Vite/React/Vue 项目的 index.html），请指定其他输出路径或传入 --force 确认覆盖。`);
-        process.exit(1);
-      }
-    } catch {}
-  }
-}
-
-if (isInitMode) {
-  const targetPath = cleanArgs[0] ? resolve(cleanArgs[0]) : resolve(process.cwd(), 'board.html');
-  const projectName = cleanArgs[1] || '工程决策看板';
-
-  checkTargetSafety(targetPath);
-
-  let template = readFileSync(templatePath, 'utf8');
-  template = template.replace('id="brand-project-title">工程决策看板<', () => `id="brand-project-title">${projectName}<`);
-
-  writeFileSync(targetPath, template, 'utf8');
-  console.log(`✅ [日常开发模式] 轻量看板已生成 (仅 ~69KB): ${targetPath}`);
-  console.log(`💡 用浏览器打开后，点击右上角「连接本地目录」选择 .agents/notes，后续新建/修改笔记切回浏览器即可自动热刷新！`);
-  process.exit(0);
-}
-
-// 打包模式（生成内联完整数据的单文件，如 demo.html）
-const notesDir = cleanArgs[0] ? resolve(cleanArgs[0]) : resolve(process.cwd(), '.agents/notes');
-const outputPath = cleanArgs[1] ? resolve(cleanArgs[1]) : resolve(process.cwd(), 'demo.html');
-const projectName = cleanArgs[2] || '工程决策看板';
-
-checkTargetSafety(outputPath);
+import { parseArgs } from 'node:util';
 
 const LIFECYCLES = ['implemented', 'proposed', 'rejected', 'archived'];
-
-if (!existsSync(notesDir)) {
-  console.error(`❌ Notes directory not found at: ${notesDir}`);
-  process.exit(1);
-}
+const templatePath = fileURLToPath(new URL('../assets/agent-notes-board.html', import.meta.url));
 
 /** Blank out fenced code-block lines so `## ` headings and [](.md) links inside them are never parsed as note structure. */
 function stripFencedBlocks(raw: string): string {
@@ -98,15 +45,15 @@ function parseNoteContent(raw: string, relPath: string, slugToId: Map<string, st
   if (h1Match) title = h1Match[1].trim();
 
   function extractSection(secNamePattern: string) {
-    const re = new RegExp(`^## (?:${secNamePattern})\\s*\\n+([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm');
+    const re = new RegExp(`^## (?:${secNamePattern})(?:[（(][^\\n]*)?\\s*\\n+([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm');
     const m = re.exec(parseable);
     return m ? m[1].trim() : '';
   }
 
   const problem = extractSection('Problem|问题');
-  const decision = extractSection('Decision|Proposal|决策|提案');
-  const alternatives = extractSection('Alternatives considered|曾考虑的替代方案|曾考虑的备选');
-  const consequences = extractSection('Consequences|后果');
+  const decision = extractSection('Decision|Proposal|决定|决策|提议|方案|提案');
+  const alternatives = extractSection('Alternatives considered|.{0,8}?(?:替代方案|备选(?:方案)?|其他做法)');
+  const consequences = extractSection('Consequences|后果|影响|结果|结果与代价|影响与验证|后果与边界');
 
   const links: string[] = [];
   for (const m of parseable.matchAll(/\]\(([^)]+\.md)\)/g)) {
@@ -153,7 +100,7 @@ function parseNoteContent(raw: string, relPath: string, slugToId: Map<string, st
   };
 }
 
-function walk(dir: string, baseDir: string = dir): any[] {
+function walk(dir: string) {
   const noteFiles = new Map<string, string>(); // relPath -> fullPath
 
   function scan(currentDir: string) {
@@ -166,7 +113,7 @@ function walk(dir: string, baseDir: string = dir): any[] {
         scan(fullPath);
       } else if (entry.isFile() && entry.name.endsWith('.md')) {
         const isZh = entry.name.endsWith('.zh.md');
-        const relPath = relative(baseDir, fullPath).replace(/\\/g, '/');
+        const relPath = relative(dir, fullPath).replace(/\\/g, '/');
         const cleanRel = isZh ? relPath.replace(/\.zh\.md$/, '.md') : relPath;
         const parts = cleanRel.split('/');
 
@@ -182,16 +129,17 @@ function walk(dir: string, baseDir: string = dir): any[] {
   scan(dir);
 
   const slugToId = new Map<string, string>();
-  for (const relPath of noteFiles.keys()) {
+  const paths = [...noteFiles.keys()].sort();
+  for (const relPath of paths) {
     const slug = relPath.split('/').pop()!.replace(/\.md$/, '');
     slugToId.set(slug, relPath);
     slugToId.set(relPath, relPath);
   }
 
-  const results: any[] = [];
-  for (const [relPath, fullPath] of noteFiles.entries()) {
+  const results: ReturnType<typeof parseNoteContent>[] = [];
+  for (const relPath of paths) {
     try {
-      const raw = readFileSync(fullPath, 'utf8');
+      const raw = readFileSync(noteFiles.get(relPath)!, 'utf8');
       results.push(parseNoteContent(raw, relPath, slugToId));
     } catch (err) {
       console.warn(`⚠️ Error reading ${relPath}:`, err);
@@ -201,35 +149,122 @@ function walk(dir: string, baseDir: string = dir): any[] {
   return results;
 }
 
-console.log(`🔍 [打包模式] 正在扫描笔记目录: ${notesDir}`);
-const notes = walk(notesDir);
-console.log(`✅ 解析完成，共发现 ${notes.length} 篇有效 Agent Notes。`);
-
-if (isMetadataOnly) {
-  console.log('🔒 [安全脱敏] 启用 --metadata-only 模式，已剥离所有笔记的具体正文和详细论证，仅保留决策元数据与关联拓扑。');
-  for (const n of notes) {
-    n.problem = '[正文已脱敏]';
-    n.decision = '[正文已脱敏]';
-    n.alternatives = '';
-    n.consequences = '';
-    n.rawBody = `# Agent Note: ${n.title}\n\nStatus: ${n.status}\n\n<!-- content redacted for public demo -->`;
+function checkTargetSafety(path: string, force: boolean) {
+  if (force || !existsSync(path)) return;
+  const existing = readFileSync(path, 'utf8');
+  if (!existing.includes('generator" content="agent-notes-board"') && !existing.includes('id="brand-project-title"')) {
+    throw new Error(`目标文件 ${path} 已存在。请指定其他路径，或使用 --force 确认覆盖。`);
   }
-} else {
-  console.log('⚠️ [安全提示] 正在生成包含完整正文的数据包。如需对外公开发布且避免泄露内部决策细节，请添加 --metadata-only 参数。');
 }
 
-let template = readFileSync(templatePath, 'utf8');
+function projectRoot(target = '.') {
+  const path = resolve(target);
+  if (!existsSync(path) || !statSync(path).isDirectory()) throw new Error(`项目目录不可用（${path}）`);
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: path, encoding: 'utf8' });
+  return git.status === 0 ? git.stdout.replace(/\r?\n$/, '') : path;
+}
 
-// 注入项目名
-template = template.replace('id="brand-project-title">工程决策看板<', () => `id="brand-project-title">${projectName}<`);
+function boardTemplate(title = '工程决策看板') {
+  const escaped = title.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return readFileSync(templatePath, 'utf8').replace('id="brand-project-title">工程决策看板<', () => `id="brand-project-title">${escaped}<`);
+}
 
-// 注入数据
-const jsonSafe = JSON.stringify(notes).replace(/</g, '\\u003c');
-template = template.replace(
-  'window.__INLINE_DATA__ = null;',
-  () => `window.__INLINE_DATA__ = ${jsonSafe};`
-);
+function serveBoard(notesDir: string, title: string | undefined, port: number) {
+  const page = boardTemplate(title).replace('window.__LIVE_DATA_URL__ = null;', 'window.__LIVE_DATA_URL__ = "/notes.json";');
+  const host = '127.0.0.1';
+  const server = createServer((request, response) => {
+    const address = server.address();
+    if (typeof address !== 'object' || !address || request.headers.host !== `${host}:${address.port}`) {
+      response.writeHead(403).end();
+    } else if (request.method === 'GET' && request.url === '/') {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(page);
+    } else if (request.method === 'GET' && request.url === '/notes.json') {
+      try {
+        const body = JSON.stringify(existsSync(notesDir) ? walk(notesDir) : []);
+        const etag = `"${createHash('sha256').update(body).digest('hex')}"`;
+        const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ETag: etag };
+        if (request.headers['if-none-match'] === etag) response.writeHead(304, headers).end();
+        else response.writeHead(200, headers).end(body);
+      } catch (error) {
+        console.error(`读取笔记失败（${notesDir}）`, error);
+        response.writeHead(500).end();
+      }
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  server.on('error', error => {
+    console.error('看板启动失败', error.message);
+    process.exitCode = 1;
+  });
+  server.listen(port, host, () => {
+    const address = server.address();
+    if (address && typeof address === 'object') console.log(`打开 http://${host}:${address.port}/ 查看实时看板`);
+    console.log(`笔记目录 ${notesDir}`);
+  });
+}
 
-writeFileSync(outputPath, template, 'utf8');
-console.log(`🎉 [打包完成] 看板已生成: ${outputPath}`);
-console.log(`💡 该文件内置了 ${notes.length} 篇笔记数据，可脱机分发、离线演示或部署至 GitHub Pages。`);
+function main() {
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    project: { type: 'string' }, notes: { type: 'string' }, port: { type: 'string' }, title: { type: 'string' },
+    init: { type: 'boolean' }, bundle: { type: 'boolean' }, 'metadata-only': { type: 'boolean' },
+    force: { type: 'boolean', short: 'f' }, help: { type: 'boolean', short: 'h' },
+  } });
+  if (values.help) {
+    console.log('build-board.ts [--project <路径>] [--notes <笔记目录>] [--port <端口>] [--title <名称>]');
+    console.log('build-board.ts --init [board.html] [名称]');
+    console.log('build-board.ts --bundle [笔记目录] [demo.html] [名称] [--metadata-only]');
+    return;
+  }
+  if (values.init && values.bundle) throw new Error('--init 与 --bundle 请选其一。');
+  if (values.init) {
+    if (values.project || values.notes || values.port || values['metadata-only'] || positionals.length > 2) {
+      throw new Error('--init 接受输出路径和标题。');
+    }
+    const [output = 'board.html', title] = positionals;
+    checkTargetSafety(output, values.force ?? false);
+    writeFileSync(output, boardTemplate(values.title ?? title));
+    console.log(`看板已生成（${resolve(output)}）。在浏览器打开并选择笔记目录。`);
+    return;
+  }
+  const bundle = values.bundle || positionals.length > 0 || values['metadata-only'];
+  const [notes, output = 'demo.html', title] = positionals;
+  const root = projectRoot(values.project);
+  const notesDir = resolve(values.notes ?? notes ?? join(root, '.agents/notes'));
+  if ((bundle || values.notes || existsSync(notesDir)) && (!existsSync(notesDir) || !statSync(notesDir).isDirectory())) {
+    throw new Error(`笔记目录不可用（${notesDir}）`);
+  }
+  if (!bundle) {
+    const port = Number(values.port ?? 0);
+    if ((values.port !== undefined && !/^\d+$/.test(values.port)) || !Number.isInteger(port) || port > 65535) {
+      throw new Error('--port 需要 0 到 65535 之间的整数。');
+    }
+    serveBoard(notesDir, values.title, port);
+    return;
+  }
+  if (values.port !== undefined || positionals.length > 3) throw new Error('请检查 --bundle 的参数。');
+
+  checkTargetSafety(output, values.force ?? false);
+  const dataset = walk(notesDir);
+  if (values['metadata-only']) {
+    for (const note of dataset) {
+      note.problem = '[正文已脱敏]';
+      note.decision = '[正文已脱敏]';
+      note.alternatives = '';
+      note.consequences = '';
+      note.rawBody = `# Agent Note: ${note.title}\n\nStatus: ${note.status}\n\n<!-- content redacted for public demo -->`;
+    }
+  }
+  const json = JSON.stringify(dataset).replace(/</g, '\\u003c');
+  const html = boardTemplate(values.title ?? title).replace('window.__INLINE_DATA__ = null;', () => `window.__INLINE_DATA__ = ${json};`);
+  writeFileSync(output, html);
+  const contents = values['metadata-only'] ? '笔记元数据' : '笔记正文';
+  console.log(`看板已生成（${resolve(output)}），内置 ${dataset.length} 篇${contents}。`);
+}
+
+try {
+  main();
+} catch (error) {
+  console.error('生成看板失败', error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+}

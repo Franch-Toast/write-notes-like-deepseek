@@ -4,8 +4,10 @@
 
 ## 检查脚本（均为 tsx，零新增依赖，均可 `npx tsx` 独立运行）
 
+从宿主项目根运行 `npx tsx <skill-dir>/scripts/verify-notes.ts`，依次执行以下三项校验与代码锚点报告。任一校验失败会返回非零退出码。锚点问题只输出提示，CI 可使用 `--skip-anchors` 跳过源码扫描。
+
 1. **`verify-agent-note-tree`**（`scripts/agent-note-tree.ts` + `scripts/verify-agent-note-tree.ts`）
-   - 校验 lifecycle 封闭集 `proposed/implemented/rejected` + `archived`、class 封闭集 6 个、路径深度 `{lifecycle}/{class}/file.md`、文件名 `yyyy-mm-dd-topic.md`、禁止 `INDEX.md`、活跃笔记内部相对 Markdown 链接有效性。
+   - 校验 lifecycle 封闭集 `proposed/implemented/rejected` + `archived`、class 封闭集 6 个、路径深度 `{lifecycle}/{class}/file.md`、文件名 `yyyy-mm-dd-topic.md`、禁止 `INDEX.md`、根目录只允许 `AGENTS.md` / `CLAUDE.md` / `README.md`、活跃笔记内部相对 Markdown 链接有效性（支持 `<...>` 尖括号链接，忽略代码块和行内代码里的示例）。
 
 2. **`verify-agent-note-format`**（`scripts/verify-agent-note-format.ts`）
    - 头部：第 1 行 `# Agent Note:` 标题（半角/全角冒号都收，中文输入法常打出全角）、第 2/4 行空行、第 3 行 `Status:` 与 lifecycle 一致且全篇唯一。
@@ -14,9 +16,9 @@
    - 兼容：CRLF/BOM 自动归一。
 
 3. **`verify-archived`**（`scripts/verify-archived-agent-notes.ts`，标配）
-   - 每篇归档：头部布局逐行校验（L3 `Status: implemented` / L4 `Archived: YYYY-MM-DD` 紧邻 / L5 空行）。不承认 `Superseded-by:` 字段。
-   - `archived/manifest.json`：每个文件有封印条目、每条目有对应文件、sha256 与磁盘内容一致（冻结 = 不可篡改的机械含义）。
-   - append-only：有 git 时与基线 ref 的 manifest 逐条对比（env `AGENT_NOTE_ARCHIVE_BASE_REF`，本地默认 HEAD）。CI 必须指向变更前的 commit（本仓库 workflow：PR 用 `pull_request.base.sha`，push 用 `github.event.before`），用 HEAD 等于没查。已封印条目被改/删即报错；**无 git 自动降级**为哈希自校验并打印提示——不用 git 一样能跑，只是少了版本基线对照。
+   - 每篇归档：路径必须是 `archived/{class}/yyyy-mm-dd-topic.md`（拒绝 `.zh.md`），头部布局逐行校验（L3 `Status: implemented` / L4 `Archived: YYYY-MM-DD` 紧邻 / L5 空行）。不承认 `Superseded-by:` 字段。
+   - `archived/manifest.json`：必须是 `{ "version": 1, "files": {...} }`；归档文件与封印条目一一对应，sha256 与磁盘内容一致（冻结 = 不可篡改的机械含义）。哈希前去 BOM、换行统一为 LF，Git 换行转换不影响封印。
+   - append-only：有 git 时与基线 ref 的 manifest 逐条对比（env `AGENT_NOTE_ARCHIVE_BASE_REF`，本地默认 HEAD）。CI 必须指向变更前的 commit（本仓库 workflow：PR 用 `pull_request.base.sha`，push 用 `github.event.before`；新分支首推的全零 `before` 由 workflow 清空），用 HEAD 等于没查。基线解析不到提交即报错，合法提交里没有 manifest 才视为零条旧封印。已封印条目被改/删即报错；**无 git 或尚无提交时自动降级**为哈希自校验并打印提示。
    - `--write`：先证明既有封印未变，再为未封印文件追加封印（历史语料补齐用这个）。
 
 4. **`check-note-anchors`**（`scripts/check-note-anchors.ts`，软报告，退出码恒 0，**不进 CI**）
@@ -25,10 +27,18 @@
 ## 接入建议
 
 - 轻量（个人/无 git）：前两个脚本即可，归档封印在第一次归档后自然生效。
-- 完整（团队）：`npm run verify-notes` 三线串进 CI，失败即红（本 Skill 的 `templates/verify-notes.yml` 可作模板，复制到宿主根目录 `.github/workflows/` 并核对脚本路径后启用）。
+- 完整（团队）：CI 运行 `verify-notes.ts --skip-anchors`，工作流见 `templates/verify-notes.yml`。
 
 三个校验脚本方法上来自 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)，按通用中文单语宿主裁过：无双语三件套、无 DSH 迁仓豁免。锚点体检是可选软报告，不是 DSH 门禁。
 
 ## 脚本路径
 
 本文的 `scripts/` 相对于 Skill 安装目录。运行命令时保持当前目录为宿主项目根目录，并使用实际 Skill 路径调用脚本；安装本身不会创建宿主 npm scripts。
+
+## 看板
+
+`build-board.ts` 默认读取当前仓库的 `.agents/notes/`，在终端输出用于浏览的本机地址。浏览器每四秒检查一次变化，窗口重新获得焦点时也会刷新。
+
+- `--project <仓库路径>` 连接另一个仓库，`--notes <笔记目录>` 指定具体目录。
+- `--init [输出.html] [名称]` 生成轻量看板，在浏览器中手动选择笔记目录。
+- `--bundle [笔记目录] [输出.html] [名称]` 生成包含快照数据的离线看板。`--metadata-only` 保留元数据和引用关系。

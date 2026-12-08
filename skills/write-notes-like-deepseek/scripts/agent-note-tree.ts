@@ -2,7 +2,8 @@
  * Shared structural source of truth for the Agent Note tree.
  * Portable: resolves .agents/notes from cwd (or AGENT_NOTE_ROOT env).
  */
-import { readdirSync, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { closeSync, existsSync, openSync, readdirSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 /** Recurse `dir` and return posix-relative `.md` paths prefixed with `prefix`. Node 18 compatible (no fs.globSync). */
@@ -29,6 +30,48 @@ const AGENT_NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected'] as const
 export const AGENT_NOTE_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing'] as const
 const AGENT_NOTE_ARCHIVE = 'archived'
 const ROOT_ALLOWLIST = new Set(['AGENTS.md', 'CLAUDE.md'])
+const ROOT_DOCS = new Set([...ROOT_ALLOWLIST, 'README.md'])
+
+export const IMPLEMENTED_STATUS = /^Status: implemented$|^状态[:：] ?(?:implemented|已实现)$/
+
+/** Seal over BOM-less, LF-normalized text, so Git checkout line-ending conversion cannot break it. */
+export function sealOf(raw: string): string {
+  const normalized = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  return `sha256:${createHash('sha256').update(normalized).digest('hex')}`
+}
+
+/** Serialize archive writers (archive-agent-note, verify-archived --write) so manifest updates are not lost. */
+export function withArchiveLock<T>(run: () => T): T {
+  const lock = resolve(agentNoteRoot, '.archive.lock')
+  try {
+    closeSync(openSync(lock, 'wx'))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    throw new Error(`another archive operation is running; if none is, delete ${lock} and retry`)
+  }
+  try {
+    return run()
+  } finally {
+    rmSync(lock, { force: true })
+  }
+}
+
+/** Link destinations outside fenced and inline code; `<...>` destinations are unwrapped, titles dropped. */
+export function markdownLinks(raw: string): string[] {
+  const out: string[] = []
+  let inFence = false
+  for (const line of raw.replace(/\r\n?/g, '\n').split('\n')) {
+    if (/^\s{0,3}(```|~~~)/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    for (const m of line.replace(/`[^`]*`/g, '').matchAll(/\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]+)/g)) {
+      out.push(m[1].replace(/^<|>$/g, '').trim())
+    }
+  }
+  return out
+}
 
 export interface AgentNote {
   lifecycle: string
@@ -47,6 +90,8 @@ export function walkAgentNoteTree(): { notes: AgentNote[]; errors: string[] } {
     }
     if (entry.isDirectory() && entry.name !== AGENT_NOTE_ARCHIVE && !(AGENT_NOTE_LIFECYCLES as readonly string[]).includes(entry.name)) {
       errors.push(`structure: ${entry.name}/ — unknown lifecycle folder (allowed: ${AGENT_NOTE_LIFECYCLES.join(', ')}, plus ${AGENT_NOTE_ARCHIVE}/)`)
+    } else if (entry.isFile() && entry.name.endsWith('.md') && !ROOT_DOCS.has(entry.name)) {
+      errors.push(`structure: ${entry.name} — notes belong in {lifecycle}/{class}/file.md (root allows ${[...ROOT_DOCS].join(', ')})`)
     }
   }
   for (const lifecycle of AGENT_NOTE_LIFECYCLES) {

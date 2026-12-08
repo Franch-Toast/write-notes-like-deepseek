@@ -20,6 +20,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Initialize note skill submodule if configured
+        run: |
+          skill=.agents/vendor/write-notes-like-deepseek
+          if [[ "$(git ls-files --stage -- "$skill")" == '160000 '* ]]; then
+            git submodule update --init -- "$skill"
+          fi
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -29,10 +36,21 @@ jobs:
         env:
           # HEAD is a no-op on a clean checkout. Compare against the pre-change
           # commit: PR base, or the previous tip of the pushed branch.
-          # A new-branch push sends before=0000…; git show fails and the script
-          # skips append-only (seal-vs-disk still runs).
+          # A ref that does not resolve to a commit fails the archive check.
           AGENT_NOTE_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts
-          npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts
-          npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts
+          # A new-branch push sends before=0000…: there is no prior commit, so
+          # only seal-vs-disk runs.
+          if [[ "$AGENT_NOTE_ARCHIVE_BASE_REF" =~ ^0+$ ]]; then
+            unset AGENT_NOTE_ARCHIVE_BASE_REF
+            echo "::notice::New branch push: archive seals checked against disk only"
+          fi
+          scripts=.agents/skills/write-notes-like-deepseek/scripts
+          if [[ -f "$scripts/verify-notes.ts" ]]; then
+            npx --yes tsx "$scripts/verify-notes.ts" --skip-anchors
+          else
+            # Older pinned versions provide the three separate scripts.
+            npx --yes tsx "$scripts/verify-agent-note-tree.ts"
+            npx --yes tsx "$scripts/verify-agent-note-format.ts"
+            npx --yes tsx "$scripts/verify-archived-agent-notes.ts"
+          fi
