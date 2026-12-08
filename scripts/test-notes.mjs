@@ -137,10 +137,63 @@ test('tree check: root strays fail, code-sample links ignored, angle links resol
   assert.match(h.run('verify-agent-note-tree').stderr, /stray\.md/);
 });
 
+test('unified validator reports dangling anchors locally and skips the scan for CI', t => {
+  const h = host(t);
+  h.write(src, note('a'));
+  const dangling = '.agents/notes/implemented/process/2026-01-01-missing.md';
+  h.write('src.js', ['// Note', `: ${dangling}\n`].join(''));
+  const local = h.run('verify-notes');
+  assert.equal(local.status, 0, local.stderr);
+  assert.match(local.stdout, /\[dangling anchors\] 1/);
+  const ci = h.run('verify-notes', ['--skip-anchors']);
+  assert.equal(ci.status, 0, ci.stderr);
+  assert.doesNotMatch(ci.stdout, /anchors found/);
+  h.write(src, note('a').replace('Status: implemented', 'Status: proposed'));
+  assert.equal(h.run('verify-notes', ['--skip-anchors']).status, 1);
+});
+
 test('local board keeps multi-line sections', () => {
   const html = readFileSync(resolve(scripts, '../assets/agent-notes-board.html'), 'utf8');
   const body = html.slice(html.indexOf('function parseNote('), html.indexOf('async function scanDirectory'));
   const parseNote = new Function(`${body}; return parseNote;`)();
   const parsed = parseNote(note('a').replace('无', 'one\ntwo\n\nthree'), 'implemented/process/2026-01-01-a.md');
   assert.equal(parsed.alternatives, 'one\ntwo\n\nthree');
+});
+
+test('live board finds the Git root and serves note edits without restart', { timeout: 15000 }, async t => {
+  const h = host(t);
+  h.write(src, note('original'));
+  const nested = join(h.dir, '.agents');
+  const child = spawn('npx', [...tsx, join(scripts, 'build-board.ts')], {
+    cwd: nested, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => {
+    if (!child.pid || child.exitCode !== null) return;
+    if (process.platform === 'win32') child.kill();
+    else process.kill(-child.pid, 'SIGTERM');
+  });
+
+  let stdout = '';
+  const address = await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('exit', code => reject(new Error(`board exited with status ${code}`)));
+    child.stdout.on('data', chunk => {
+      stdout += chunk;
+      const url = stdout.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
+      if (url) resolve(url);
+    });
+    t.signal.addEventListener('abort', () => reject(t.signal.reason), { once: true });
+  });
+  assert.match(await (await fetch(address)).text(), /__LIVE_DATA_URL__ = "\/notes.json"/);
+  const url = new URL('notes.json', address);
+  const first = await fetch(url);
+  assert.equal((await first.json())[0].title, 'original');
+  const headers = { 'If-None-Match': first.headers.get('ETag') };
+  assert.equal((await fetch(url, { headers })).status, 304);
+  h.write(src, note('updated'));
+  const second = await fetch(url, { headers });
+  assert.equal(second.status, 200);
+  assert.equal((await second.json())[0].title, 'updated');
+  rmSync(join(h.dir, src));
+  assert.deepEqual(await (await fetch(url)).json(), []);
 });

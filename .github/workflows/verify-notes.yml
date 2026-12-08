@@ -36,9 +36,7 @@ jobs:
             unset AGENT_NOTE_ARCHIVE_BASE_REF
             echo "::notice::New branch push: archive seals checked against disk only"
           fi
-          npx tsx skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts
-          npx tsx skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts
-          npx tsx skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts
+          npx --yes tsx skills/write-notes-like-deepseek/scripts/verify-notes.ts --skip-anchors
 
   install:
     runs-on: ubuntu-latest
@@ -49,3 +47,5 @@ jobs:
           node-version: 24
       - name: Verify skill installation and host commands
         run: npm run test-skill-install
+      - name: Verify project installer
+        run: npm run test-project-install

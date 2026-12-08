@@ -157,7 +157,7 @@ Status: <状态>
 npm run verify-agent-note-tree     # 目录合法性、分类、文件名、笔记间相对链接
 npm run verify-agent-note-format   # 头块、状态、必备节、备选方案、implemented 禁用提案标题
 npm run verify-archived            # 归档封印：头部布局、manifest 哈希、只增不改（基线 ref 无效即报错；无 git 自动降级）
-npm run verify-notes               # 以上三线串跑（CI 用这个）
+npm run verify-notes               # 三项校验和代码锚点报告
 npm run archive-agent-note -- <path> [--superseded-by <新笔记>]  # 一键归档；可选在新笔记插入互链 + 入站死链报告
 npm run check-anchors              # 软报告：若代码里有 // Note: 锚点，做双向体检；不当 CI 门
 npm run init-board                 # 生成 ~69KB 轻量看板 board.html（日常开发推荐）
@@ -166,20 +166,18 @@ npm run bundle-board               # 打包内嵌全量数据的自包含 demo.h
 
 脚本位于本 Skill 的 `scripts/`，从**宿主项目根目录**调用，默认检查当前目录下的 `.agents/notes/`。先根据已加载的 `SKILL.md` 路径确定 Skill 位置，不要假定宿主根目录存在 `scripts/`，也不要切换到 Skill 目录执行。安装不会自动配置宿主的 npm scripts。
 
-写完或改完任何笔记后必须运行验证：有 npm script 用 `npm run verify-notes`，没有就用下方 `npx tsx` 命令——不得以「未配置校验入口」为由跳过。
+写完或改完任何笔记后运行宿主指定的校验入口，或在宿主根目录运行下方的 `verify-notes.ts`。代码锚点报告只提供提示，CI 可传 `--skip-anchors` 跳过源码扫描。
 
 项目级安装到 `.agents/skills/` 时，可直接执行：
 
 ```sh
-npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts
-npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts
-npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts
-npx tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts --init board.html "项目决策看板"
+npx tsx .agents/skills/write-notes-like-deepseek/scripts/verify-notes.ts
+npx tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts
 ```
 
-安装到 `.claude/skills/` 或全局目录时，用实际 Skill 路径替换上述前缀。看板打包参数为 `--bundle <notes目录> <输出.html> "名字"`；参数与免疫规则见 `references/verification.md`。
+安装到 `.claude/skills/` 或全局目录时，用实际 Skill 路径替换上述前缀。看板默认连接当前仓库并自动刷新，用 `--project <仓库路径>` 切换仓库。其他参数见 `references/verification.md`。
 
-团队可将本 Skill 的 `templates/verify-notes.yml` 复制到宿主仓库 `.github/workflows/verify-notes.yml`，调整为实际安装路径，并将项目级 Skill 文件一起提交；模板在 Skill 目录内不会执行。可在 `CONTRIBUTING.md` / PR 模板加一句「重要改动必带一篇笔记」。
+项目级安装器默认接入 GitHub Actions。手动接入时，将 `templates/verify-notes.yml` 复制到宿主仓库 `.github/workflows/verify-notes.yml`，核对 Skill 路径并随接入文件提交。
 
 ## References
 

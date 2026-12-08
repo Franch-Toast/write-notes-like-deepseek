@@ -4,6 +4,8 @@
 
 ## 检查脚本（均为 tsx，零新增依赖，均可 `npx tsx` 独立运行）
 
+从宿主项目根运行 `npx tsx <skill-dir>/scripts/verify-notes.ts`，依次执行以下三项校验与代码锚点报告。任一校验失败会返回非零退出码。锚点问题只输出提示，CI 可使用 `--skip-anchors` 跳过源码扫描。
+
 1. **`verify-agent-note-tree`**（`scripts/agent-note-tree.ts` + `scripts/verify-agent-note-tree.ts`）
    - 校验 lifecycle 封闭集 `proposed/implemented/rejected` + `archived`、class 封闭集 6 个、路径深度 `{lifecycle}/{class}/file.md`、文件名 `yyyy-mm-dd-topic.md`、禁止 `INDEX.md`、根目录只允许 `AGENTS.md` / `CLAUDE.md` / `README.md`、活跃笔记内部相对 Markdown 链接有效性（支持 `<...>` 尖括号链接，忽略代码块和行内代码里的示例）。
 
@@ -25,10 +27,18 @@
 ## 接入建议
 
 - 轻量（个人/无 git）：前两个脚本即可，归档封印在第一次归档后自然生效。
-- 完整（团队）：`npm run verify-notes` 三线串进 CI，失败即红（本 Skill 的 `templates/verify-notes.yml` 可作模板，复制到宿主根目录 `.github/workflows/` 并核对脚本路径后启用）。
+- 完整（团队）：CI 运行 `verify-notes.ts --skip-anchors`，工作流见 `templates/verify-notes.yml`。
 
 三个校验脚本方法上来自 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)，按通用中文单语宿主裁过：无双语三件套、无 DSH 迁仓豁免。锚点体检是可选软报告，不是 DSH 门禁。
 
 ## 脚本路径
 
 本文的 `scripts/` 相对于 Skill 安装目录。运行命令时保持当前目录为宿主项目根目录，并使用实际 Skill 路径调用脚本；安装本身不会创建宿主 npm scripts。
+
+## 看板
+
+`build-board.ts` 默认读取当前仓库的 `.agents/notes/`，在终端输出用于浏览的本机地址。浏览器每四秒检查一次变化，窗口重新获得焦点时也会刷新。
+
+- `--project <仓库路径>` 连接另一个仓库，`--notes <笔记目录>` 指定具体目录。
+- `--init [输出.html] [名称]` 生成轻量看板，在浏览器中手动选择笔记目录。
+- `--bundle [笔记目录] [输出.html] [名称]` 生成包含快照数据的离线看板。`--metadata-only` 保留元数据和引用关系。

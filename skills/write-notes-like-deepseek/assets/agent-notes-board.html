@@ -636,8 +636,8 @@
   <!-- 未装载引导 -->
   <div class="onboarding-deck" id="deck-onboarding" style="display:none;">
     <h2>工程决策看板</h2>
-    <p>当前尚未挂载笔记数据。本看板支持浏览器端直接授权读取本地 <code>.agents/notes</code> 目录，无需任何后端服务器与 Git 提交，本地新建或修改笔记切回浏览器即刻自动热更新。</p>
-    <div style="display:flex; gap:14px; margin-top:8px;">
+    <p id="onboarding-message">当前尚未挂载笔记数据。授权读取本地 <code>.agents/notes</code> 目录后，看板会自动刷新。</p>
+    <div id="onboarding-actions" style="display:flex; gap:14px; margin-top:8px;">
       <button class="action-btn-primary" id="btn-authorize-dir">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         选择本地 .agents/notes 文件夹
@@ -805,6 +805,7 @@
 <!-- 内联数据插槽 -->
 <script id="embedded-data">
 window.__INLINE_DATA__ = null;
+window.__LIVE_DATA_URL__ = null;
 </script>
 
 <script>
@@ -1374,7 +1375,7 @@ function renderDirectory() {
   }).join('') : '<div style="padding:40px;text-align:center;color:var(--text-tertiary);font-family:var(--font-mono);">// 没有匹配的决策记录</div>';
 }
 
-function openConsole(id) {
+function openConsole(id, preserveScroll = false) {
   const n = Core.byId.get(id);
   if (!n) return;
 
@@ -1441,7 +1442,7 @@ function openConsole(id) {
   document.getElementById('dr-lineage-stream').innerHTML = lineageHtml;
 
   // 打开新笔记前重置滚动位置，避免从上一篇的底部开始显示
-  document.querySelector('#drawer-console .console-body').scrollTop = 0;
+  if (!preserveScroll) document.querySelector('#drawer-console .console-body').scrollTop = 0;
 
   document.getElementById('drawer-curtain').classList.add('open');
   document.getElementById('drawer-console').classList.add('open');
@@ -1449,6 +1450,7 @@ function openConsole(id) {
 }
 
 function closeConsole() {
+  Core.drawerId = null;
   document.getElementById('drawer-curtain').classList.remove('open');
   document.getElementById('drawer-console').classList.remove('open');
   history.replaceState(null, '', '#' + Core.activeTab);
@@ -1517,6 +1519,47 @@ async function triggerLiveSync(silent = false) {
     radar.className = 'radar-dot';
     beaconText.textContent = '重新授权目录';
   }
+}
+
+function startProjectSync() {
+  const beacon = document.getElementById('beacon-sync');
+  const status = document.getElementById('beacon-status');
+  const radar = document.getElementById('radar-indicator');
+  beacon.title = '当前项目笔记会自动刷新';
+  document.getElementById('onboarding-message').textContent = '当前笔记目录为空。新建笔记后看板会自动刷新。';
+  document.getElementById('onboarding-actions').style.display = 'none';
+  let etag = '';
+  let syncing = false;
+
+  async function sync() {
+    if (syncing) return;
+    syncing = true;
+    try {
+      const headers = etag ? { 'If-None-Match': etag } : {};
+      const response = await fetch(window.__LIVE_DATA_URL__, { headers, cache: 'no-store' });
+      if (response.status !== 304) {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        ingestDataset(await response.json());
+        etag = response.headers.get('ETag') || '';
+        const id = Core.drawerId;
+        if (id && Core.byId.has(id)) openConsole(id, true);
+        else if (id) closeConsole();
+      }
+      radar.className = 'radar-dot active';
+      status.textContent = `当前项目（${Core.nodes.length} 篇）`;
+    } catch (error) {
+      radar.className = 'radar-dot';
+      status.textContent = '同步失败，等待重试';
+      console.error('Project sync failed', error);
+    } finally {
+      syncing = false;
+    }
+  }
+
+  beacon.addEventListener('click', sync);
+  window.addEventListener('focus', sync);
+  setInterval(() => { if (!document.hidden) sync(); }, 4000);
+  return sync();
 }
 
 async function startMission() {
@@ -1684,6 +1727,12 @@ async function startMission() {
 
   document.getElementById('btn-console-close').addEventListener('click', closeConsole);
   document.getElementById('drawer-curtain').addEventListener('click', closeConsole);
+
+  if (window.__LIVE_DATA_URL__) {
+    await startProjectSync();
+    if (location.hash.slice(1)) switchDeckTab(location.hash.slice(1));
+    return;
+  }
 
   async function requestDirectoryAccess() {
     if (!('showDirectoryPicker' in window)) {

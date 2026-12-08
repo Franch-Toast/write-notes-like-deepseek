@@ -1,5 +1,5 @@
 /**
- * Soft report: physical reverse anchors (`// Note: ... 见 .agents/notes/...`).
+ * Soft report: reverse anchors from source comments to notes.
  *   A. anchors in source code pointing at notes that do not exist (dangling)
  *   B. implemented notes with zero inbound code anchors (suspected missing anchor)
  * Exit code is always 0 — this is an advisory report, not a gate.
@@ -42,6 +42,7 @@ function walk(dir: string, depth: number) {
       if (!SKIP_DIR.has(entry.name)) walk(full, depth + 1);
       continue;
     }
+    if (!entry.isFile()) continue;
     const dot = entry.name.lastIndexOf(".");
     if (dot === -1 || !CODE_EXT.has(entry.name.slice(dot))) continue;
     const rel = full.slice(codeRoot.length + 1);
